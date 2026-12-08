@@ -8,6 +8,15 @@ const titles = {atom: "Symbol", binary: "Operation", frac: "Fraction", root: "Sq
 const state = {board: null, parts: [], selected: null, drafts: [], drawing: null, line: null, busy: false};
 let examples = [];
 
+function partLabel(part) {
+  // An implicit multiplication group is a '*' node that owns no operator
+  // stroke: the unwritten sign took none of the factors' original ink.
+  if (part.kind === "binary" && part.value === "*" && part.ink.length === 0) {
+    return "× adjacent factors";
+  }
+  return part.value ?? titles[part.kind];
+}
+
 async function api(path, data) {
   const options = data === undefined ? {} : {
     method: "POST",
@@ -134,7 +143,7 @@ function draft(example) {
   byId("comparison").hidden = true;
   byId("compare-result").textContent = "";
   byId("revision").textContent = "";
-  byId("ink-help").textContent = "Draw on the board or start with a sample. Use a dot for multiplication.";
+  byId("ink-help").textContent = "Draw on the board or start with a sample. Adjacent symbols on one baseline multiply (2x); a short tap or dot makes the multiplication explicit (2·x).";
   const empty = document.createElement("p");
   empty.className = "empty";
   empty.textContent = "Run the suggestion to see the expression here.";
@@ -164,7 +173,7 @@ function showBoard(board, selected = board.tree.id) {
   typeset.innerHTML = board.svg;
   const select = byId("parts");
   select.replaceChildren(...state.parts.map(({part, path}) => new Option(
-    path + " · " + (part.value ?? titles[part.kind]) + (board.confirmed.includes(part.id) ? " ✓" : ""), part.id)));
+    path + " · " + partLabel(part) + (board.confirmed.includes(part.id) ? " ✓" : ""), part.id)));
   selectNode(selected);
 }
 

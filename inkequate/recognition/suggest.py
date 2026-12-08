@@ -90,6 +90,21 @@ def operand(mark):
     return node("atom", value=mark.label, ink=mark.ink)
 
 
+def same_baseline(first, second):
+    """Adjacent main-line factors share one writing baseline.
+
+    Script glyphs are smaller and sit diagonally above/below a base and are
+    folded into that base before this check, so only the base boxes matter.
+    The tolerance follows the same scale as script attachment but stays wide
+    enough for ordinary hand-drawn spacing.
+    """
+    center_tolerance = max(12.0, min(first.height, second.height) * 0.55)
+    if abs(first.y - second.y) > center_tolerance:
+        return False
+    overlap = min(first.bottom, second.bottom) - max(first.top, second.top)
+    return overlap >= min(first.height, second.height) * 0.25
+
+
 def attach_scripts(units):
     tokens = []
     offset = 0
@@ -116,14 +131,58 @@ def attach_scripts(units):
                 break
             operands[role] = operand(attached)
             offset += 1
-        tokens.append(node("scripts", **operands) if len(operands) > 1 else operands["base"])
+        tree = node("scripts", **operands) if len(operands) > 1 else operands["base"]
+        # A parse-time operand token keeps the base's geometry for the
+        # same-baseline factor grouping below. Its own ink stays empty: the
+        # assembled tree owns the factor strokes through its children.
+        tokens.append(Mark(box=box, label=None, ink=(), tree=tree))
     return tokens
+
+
+def group_adjacent_factors(tokens):
+    """Join runs of same-baseline operand tokens by implicit multiplication.
+
+    The unwritten multiplication sign is a ``binary`` ``*`` node with no ink:
+    it never claims a factor's original strokes, so every factor stays owned
+    by its own glyph node and remains selectable. An explicit dot arrives as
+    an operator ``Mark`` and splits the run; that operator keeps the dot
+    stroke in its own ink.
+    """
+    grouped = []
+    offset = 0
+    while offset < len(tokens):
+        token = tokens[offset]
+        if is_operator(token):
+            grouped.append(token)
+            offset += 1
+            continue
+        run = [token]
+        cursor = offset + 1
+        while cursor < len(tokens):
+            following = tokens[cursor]
+            if is_operator(following):
+                break
+            if not same_baseline(run[-1].box, following.box):
+                raise SuggestionError(
+                    "Adjacent symbols on different baselines need an explicit operator "
+                    "(use a dot for multiplication).")
+            run.append(following)
+            cursor += 1
+        if len(run) == 1:
+            grouped.append(run[0].tree)
+        else:
+            product = run[0].tree
+            for factor in run[1:]:
+                product = node("binary", value="*", ink=(), left=product, right=factor.tree)
+            grouped.append(product)
+        offset = cursor
+    return grouped
 
 
 def parse(marks, depth=0):
     if not marks or depth > 14:
         raise SuggestionError("Expression is empty or too deeply nested.")
-    tokens = attach_scripts(structural_units(marks, depth))
+    tokens = group_adjacent_factors(attach_scripts(structural_units(marks, depth)))
     terms = []
     operators = []
     precedence = {"+": 1, "-": 1, "*": 2}
